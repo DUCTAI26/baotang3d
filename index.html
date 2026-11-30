@@ -1,4 +1,3 @@
-<!-- Update Gemini configuration -->
 <!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -1127,23 +1126,53 @@
             if (scannedWalls.length > 0) useScannedMapMode = true;
         }
 
-        function saveArtifactsLocal() {
-            try {
-                localStorage.setItem(STORAGE_KEYS.ARTIFACTS, JSON.stringify(artifacts));
-            } catch (e) {
-                showToast('Bộ nhớ trình duyệt đầy, hãy xuất JSON để sao lưu.');
+        let cloudSyncTimer = null;
+function scheduleCloudSync() {
+    if (!isAdminUnlocked || currentAppMode !== 'owner') return;
+    clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = setTimeout(async () => {
+        try {
+            const resp = await fetch('/.netlify/functions/museum-data', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-admin-key': 'nhom7'
+                },
+                body: JSON.stringify({
+                    artifacts,
+                    scannedWalls,
+                    scannedPaths,
+                    displayCases
+                })
+            });
+            if (resp.ok) {
+                showToast('☁️ Đã đồng bộ dữ liệu lên Cloud cho mọi khách!');
             }
+        } catch (e) {
+            console.warn('Lỗi đồng bộ Cloud:', e);
         }
+    }, 800);
+}
 
-        function saveScannedMapLocal() {
-            try {
-                localStorage.setItem(STORAGE_KEYS.WALLS, JSON.stringify(scannedWalls));
-                localStorage.setItem(STORAGE_KEYS.PATHS, JSON.stringify(scannedPaths));
-                localStorage.setItem(STORAGE_KEYS.CASES, JSON.stringify(displayCases));
-            } catch (e) {
-                showToast('Không thể lưu bản đồ vào bộ nhớ cục bộ.');
-            }
-        }
+function saveArtifactsLocal() {
+    try {
+        localStorage.setItem(STORAGE_KEYS.ARTIFACTS, JSON.stringify(artifacts));
+    } catch (e) {
+        showToast('Bộ nhớ trình duyệt đầy, hãy xuất JSON để sao lưu.');
+    }
+    scheduleCloudSync();
+}
+
+function saveScannedMapLocal() {
+    try {
+        localStorage.setItem(STORAGE_KEYS.WALLS, JSON.stringify(scannedWalls));
+        localStorage.setItem(STORAGE_KEYS.PATHS, JSON.stringify(scannedPaths));
+        localStorage.setItem(STORAGE_KEYS.CASES, JSON.stringify(displayCases));
+    } catch (e) {
+        showToast('Không thể lưu bản đồ vào bộ nhớ cục bộ.');
+    }
+    scheduleCloudSync();
+}
 
         // IndexedDB lưu file .glb lớn
         const IDB_NAME = 'btdn_3d_models_db';
@@ -4779,20 +4808,37 @@
         /* =====================================================================
          * 16. KHỞI TẠO ỨNG DỤNG
          * ===================================================================== */
-        async function loadPublishedMuseumCatalog(){
-            try{
-                if(localStorage.getItem(STORAGE_KEYS.ARTIFACTS))return;
-                const res=await fetch('./museum-catalog.json',{cache:'no-cache',signal:AbortSignal.timeout(5000)});
-                if(!res.ok)return;const data=await res.json();
-                if(!Array.isArray(data.artifacts)||localStorage.getItem(STORAGE_KEYS.ARTIFACTS)||currentAppMode!=='visitor')return;
-                artifacts=data.artifacts.filter(a=>a&&typeof a.name==='string'&&typeof a.id==='string'&&/^[a-zA-Z0-9_-]+$/.test(a.id));
-                if(Array.isArray(data.scannedWalls))scannedWalls=data.scannedWalls.map(normalizeWallRecord).filter(Boolean);
-                if(Array.isArray(data.scannedPaths))scannedPaths=data.scannedPaths;
-                if(Array.isArray(data.displayCases))displayCases=data.displayCases;
-                if(scannedWalls.length)useScannedMapMode=true;
-                refreshAllUI();
-            }catch(e){}
-        }
+        async function loadPublishedMuseumCatalog() {
+    try {
+        const res = await fetch('/.netlify/functions/museum-data', {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(7000)
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.empty || !Array.isArray(data.artifacts)) return;
+
+        artifacts = data.artifacts;
+        scannedWalls = Array.isArray(data.scannedWalls)
+            ? data.scannedWalls.map(normalizeWallRecord).filter(Boolean)
+            : [];
+        scannedPaths = Array.isArray(data.scannedPaths) ? data.scannedPaths : [];
+        displayCases = Array.isArray(data.displayCases) ? data.displayCases : [];
+        if (scannedWalls.length > 0) useScannedMapMode = true;
+
+        // Cập nhật cache máy khách để mở lần sau nhanh hơn
+        try {
+            localStorage.setItem(STORAGE_KEYS.ARTIFACTS, JSON.stringify(artifacts));
+            localStorage.setItem(STORAGE_KEYS.WALLS, JSON.stringify(scannedWalls));
+            localStorage.setItem(STORAGE_KEYS.PATHS, JSON.stringify(scannedPaths));
+            localStorage.setItem(STORAGE_KEYS.CASES, JSON.stringify(displayCases));
+        } catch (e) {}
+
+        refreshAllUI();
+    } catch (e) {
+        console.warn('Đang dùng dữ liệu cục bộ:', e);
+    }
+}
         window.onload = function () {
             loadAllLocalData();
             window.addEventListener("resize",renderVectorMiniMap);
